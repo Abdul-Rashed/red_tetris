@@ -2,98 +2,156 @@ import { describe, expect, it } from 'vitest';
 const {
   BOARD_HEIGHT,
   BOARD_WIDTH,
+  GARBAGE,
   PIECES,
   addGarbageLines,
   canPlace,
   clearLines,
   createBoard,
+  createPiece,
   dropDistance,
+  getKicks,
   getSpectrum,
   lockPiece,
   movePiece,
   pieceCells,
   rotateMatrix,
   rotatePiece,
-  scoreForLines
+  scoreForLines,
+  spawnPosition
 } = require('../src/shared/tetris.js');
 
+const deepFreeze = board => Object.freeze(board.map(row => Object.freeze(row)));
+const shape = piece => pieceCells(piece).map(({ x, y }) => `${x},${y}`).sort();
+
 describe('pure Tetris rules', () => {
-  it('creates the standard empty field and piece shapes', () => {
+  it('creates a 10 x 20 empty field', () => {
     const board = createBoard();
     expect(board).toHaveLength(BOARD_HEIGHT);
     expect(board.every(row => row.length === BOARD_WIDTH && row.every(cell => cell === null))).toBe(true);
-    expect(Object.keys(PIECES)).toEqual(['I', 'O', 'T', 'S', 'Z', 'J', 'L']);
+    expect(board[0]).not.toBe(board[1]);
   });
 
-  it('rotates matrices in either direction', () => {
-    expect(rotateMatrix([[1, 2], [3, 4]])).toEqual([[3, 1], [4, 2]]);
-    expect(rotateMatrix([[1, 2], [3, 4]], -1)).toEqual([[2, 4], [1, 3]]);
+  it('defines the seven original tetriminos with four cells each', () => {
+    expect(Object.keys(PIECES).sort()).toEqual(['I', 'J', 'L', 'O', 'S', 'T', 'Z']);
+    Object.keys(PIECES).forEach(type => {
+      expect(pieceCells(createPiece(type))).toHaveLength(4);
+    });
   });
 
-  it('checks collisions and moves without mutating the board or piece', () => {
+  it('spawns every piece centred in the top visible row', () => {
+    Object.keys(PIECES).forEach(type => {
+      const cells = pieceCells(createPiece(type));
+      expect(Math.min(...cells.map(cell => cell.y))).toBe(0);
+      const xs = cells.map(cell => cell.x);
+      expect(Math.min(...xs)).toBeGreaterThanOrEqual(3);
+      expect(Math.max(...xs)).toBeLessThanOrEqual(6);
+    });
+    expect(spawnPosition('I')).toEqual({ x: 3, y: -1 });
+  });
+
+  it('rotates matrices both ways and back', () => {
+    const t = PIECES.T;
+    expect(rotateMatrix(t)).toEqual([[0, 1, 0], [0, 1, 1], [0, 1, 0]]);
+    expect(rotateMatrix(t, -1)).toEqual([[0, 1, 0], [1, 1, 0], [0, 1, 0]]);
+    expect(rotateMatrix(rotateMatrix(t), -1)).toEqual(t);
+    const four = [t, 1, 2, 3].reduce(matrix => rotateMatrix(matrix));
+    expect(rotateMatrix(four)).toEqual(t);
+  });
+
+  it('rotates pieces around their centre, following the four rotation states', () => {
     const board = createBoard();
-    const piece = { type: 'O', x: 3, y: 0 };
-    expect(pieceCells(piece)).toHaveLength(4);
-    expect(canPlace(board, piece)).toBe(true);
-    expect(canPlace(board, { ...piece, x: -1 })).toBe(false);
-    expect(canPlace(board, { ...piece, y: BOARD_HEIGHT - 1 })).toBe(false);
-    expect(movePiece(board, piece, -1, 0)).toMatchObject({ x: 2, y: 0 });
-    expect(movePiece(board, piece, -4, 0)).toBe(piece);
-    board[1][3] = 'J';
-    expect(canPlace(board, piece)).toBe(false);
-    expect(piece).toMatchObject({ x: 3, y: 0 });
+    const start = { ...createPiece('I'), y: 5 };
+    const states = [1, 2, 3, 4].reduce(
+      (list) => [...list, rotatePiece(board, list[list.length - 1])],
+      [start]
+    );
+    expect(states.map(piece => piece.rotation)).toEqual([0, 1, 2, 3, 0]);
+    expect(shape(states[1])).toEqual(['5,5', '5,6', '5,7', '5,8']);
+    expect(shape(states[4])).toEqual(shape(start));
+    const o = createPiece('O');
+    expect(rotatePiece(board, o)).toBe(o);
+    const t = { ...createPiece('T'), y: 5 };
+    expect(rotatePiece(board, rotatePiece(board, t), -1)).toMatchObject({ rotation: 0, x: t.x, y: t.y });
   });
 
-  it('rotates pieces and tries horizontal wall kicks', () => {
+  it('uses wall kicks near walls and refuses impossible rotations', () => {
     const board = createBoard();
-    const piece = { type: 'I', matrix: [[1], [1], [1], [1]], x: -1, y: 3, rotation: 1 };
-    expect(rotatePiece(board, piece)).toMatchObject({ x: 0, y: 3, rotation: 2 });
-    const blocked = { type: 'I', matrix: [[1, 1, 1, 1]], x: 3, y: 18, rotation: 0 };
-    expect(rotatePiece(board, blocked)).toBe(blocked);
+    const vertical = rotatePiece(board, { ...createPiece('I'), y: 5 });
+    const atLeftWall = { ...vertical, x: -2 };
+    expect(canPlace(board, atLeftWall)).toBe(true);
+    const kicked = rotatePiece(board, atLeftWall);
+    expect(kicked.rotation).toBe(2);
+    expect(canPlace(board, kicked)).toBe(true);
+    const trapped = createPiece('T');
+    const own = shape(trapped);
+    const full = createBoard().map((row, y) => row.map((_, x) => (own.includes(`${x},${y}`) ? null : 'Z')));
+    expect(canPlace(full, trapped)).toBe(true);
+    expect(rotatePiece(full, trapped)).toBe(trapped);
+    expect(getKicks('T', 1, 0, -1)).toEqual([[0, 0], [1, 0], [1, 1], [0, -2], [1, -2]]);
   });
 
-  it('locks pieces immutably and reports blocks above the field', () => {
+  it('moves pieces only to valid positions', () => {
     const board = createBoard();
-    const result = lockPiece(board, { type: 'O', x: 0, y: 0 });
-    expect(result.topOut).toBe(false);
-    expect(result.board[0].slice(0, 2)).toEqual(['O', 'O']);
-    expect(board[0].slice(0, 2)).toEqual([null, null]);
-    expect(lockPiece(board, { type: 'O', x: 0, y: -1 }).topOut).toBe(true);
+    const piece = createPiece('O');
+    expect(movePiece(board, piece, 1, 0)).toMatchObject({ x: 5, y: 0 });
+    expect(movePiece(board, { ...piece, x: 0 }, -1, 0).x).toBe(0);
+    expect(movePiece(board, { ...piece, x: 8 }, 1, 0).x).toBe(8);
+    const blocked = createBoard();
+    blocked[2][4] = 'T';
+    expect(movePiece(blocked, piece, 0, 1)).toBe(piece);
+    expect(canPlace(board, { ...piece, y: 19 })).toBe(false);
+    expect(canPlace(board, { ...piece, y: -1 })).toBe(true);
   });
 
-  it('clears complete rows and counts all cleared lines', () => {
+  it('computes drop distance and locks pieces without mutating the board', () => {
+    const board = deepFreeze(createBoard());
+    const piece = createPiece('O');
+    expect(dropDistance(board, piece)).toBe(18);
+    const locked = lockPiece(board, { ...piece, y: 18 });
+    expect(locked.topOut).toBe(false);
+    expect(locked.board[19][4]).toBe('O');
+    expect(board[19][4]).toBeNull();
+    expect(lockPiece(board, { ...piece, y: -1 }).topOut).toBe(true);
+  });
+
+  it('clears full lines but never the indestructible penalty lines', () => {
     const board = createBoard();
-    board[18].fill('T');
-    board[19] = Array(BOARD_WIDTH).fill('I');
-    board[19][0] = null;
-    const result = clearLines(board);
+    board[19] = Array(BOARD_WIDTH).fill(GARBAGE);
+    board[18] = Array(BOARD_WIDTH).fill('T');
+    board[17] = Array(BOARD_WIDTH).fill('J');
+    board[17][0] = null;
+    const result = clearLines(deepFreeze(board));
     expect(result.linesCleared).toBe(1);
+    expect(result.board[19].every(cell => cell === GARBAGE)).toBe(true);
+    expect(result.board[18][0]).toBeNull();
     expect(result.board[0].every(cell => cell === null)).toBe(true);
-    expect(result.board[19]).toEqual(board[19]);
   });
 
-  it('adds garbage rows at the bottom and reports overflow', () => {
+  it('adds full penalty lines at the bottom and detects overflow', () => {
     const board = createBoard();
-    const result = addGarbageLines(board, [4, 7]);
+    board[19][0] = 'T';
+    const result = addGarbageLines(deepFreeze(board), 2);
     expect(result.overflow).toBe(false);
-    expect(result.board[18][4]).toBeNull();
-    expect(result.board[19][7]).toBeNull();
-    expect(result.board[19].filter(cell => cell === 'garbage')).toHaveLength(9);
-    board[0][0] = 'T';
-    expect(addGarbageLines(board, [2]).overflow).toBe(true);
+    expect(result.board[18].every(cell => cell === GARBAGE)).toBe(true);
+    expect(result.board[19].every(cell => cell === GARBAGE)).toBe(true);
+    expect(result.board[17][0]).toBe('T');
+    expect(result.board).toHaveLength(BOARD_HEIGHT);
+    const tall = createBoard();
+    tall[0][3] = 'I';
+    expect(addGarbageLines(tall, 1).overflow).toBe(true);
+    expect(addGarbageLines(createBoard(), 0).board).toEqual(createBoard());
   });
 
-  it('computes hard-drop distance, spectrum, and score values', () => {
+  it('builds a spectrum from the highest block of each column', () => {
     const board = createBoard();
-    expect(dropDistance(board, { type: 'O', x: 0, y: 0 })).toBe(18);
-    board[16][0] = 'O';
-    expect(getSpectrum(board)[0]).toBe(4);
-    expect(getSpectrum(board)[1]).toBe(0);
-    expect(scoreForLines(0)).toBe(0);
-    expect(scoreForLines(1)).toBe(100);
-    expect(scoreForLines(2)).toBe(300);
-    expect(scoreForLines(3)).toBe(500);
-    expect(scoreForLines(4)).toBe(800);
-    expect(scoreForLines(5)).toBe(0);
+    board[19][0] = 'T';
+    board[10][3] = 'I';
+    board[15][3] = 'I';
+    expect(getSpectrum(board)).toEqual([1, 0, 0, 10, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('scores line clears', () => {
+    expect([0, 1, 2, 3, 4, 5].map(scoreForLines)).toEqual([0, 100, 300, 500, 800, 0]);
   });
 });

@@ -16,7 +16,7 @@ describe('HTTP and Socket.IO server', () => {
   let clients;
 
   beforeEach(async () => {
-    application = createServer({ port: 0, autoTick: false });
+    application = createServer({ port: 0, host: '127.0.0.1', autoTick: false });
     const address = await application.listen();
     application.url = `http://127.0.0.1:${address.port}`;
     clients = [];

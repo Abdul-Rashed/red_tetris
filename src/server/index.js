@@ -17,7 +17,13 @@ const normalizeName = value => {
     : null;
 };
 
-const createServer = ({ port = Number(process.env.PORT) || 3000, autoTick = true } = {}) => {
+// BIND_HOST defaults to every interface so other machines can join; set
+// BIND_HOST=127.0.0.1 to play on this computer only (no firewall prompt).
+const createServer = ({
+  port = Number(process.env.PORT) || 3000,
+  host = process.env.BIND_HOST || undefined,
+  autoTick = true
+} = {}) => {
   const app = express();
   const httpServer = createHttpServer(app);
   const io = new Server(httpServer);
@@ -130,7 +136,7 @@ const createServer = ({ port = Number(process.env.PORT) || 3000, autoTick = true
     games,
     listen: () => new Promise((resolve, reject) => {
       httpServer.once('error', reject);
-      httpServer.listen(port, () => {
+      httpServer.listen(port, host, () => {
         httpServer.removeListener('error', reject);
         resolve(httpServer.address());
       });
@@ -150,7 +156,7 @@ const createServer = ({ port = Number(process.env.PORT) || 3000, autoTick = true
 if (require.main === module) {
   const application = createServer();
   application.listen().then(address => {
-    console.log(`Red Tetris server listening on http://localhost:${address.port}`);
+    console.log(`Red Tetris server listening on http://${process.env.BIND_HOST || 'localhost'}:${address.port}`);
   }).catch(error => {
     console.error('Unable to start Red Tetris:', error);
     process.exitCode = 1;

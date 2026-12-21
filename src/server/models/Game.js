@@ -13,6 +13,7 @@ const {
 } = require('../../shared/tetris.js');
 
 const MODES = Object.freeze(['classic', 'fast', 'invisible']);
+const GRAVITY = Object.freeze({ classic: 650, fast: 180, invisible: 650 });
 const PIECE_TYPES = Object.keys(PIECES);
 
 class Game {
@@ -118,20 +119,20 @@ class Game {
     return true;
   }
 
+  // Gravity: the piece falls one row per gravity frame. A piece resting on
+  // the pile only locks on the *next* gravity frame, so the player can still
+  // slide or rotate it in between (a hard drop locks immediately instead).
   tick(at = this.now()) {
     if (this.status !== 'playing') return false;
-    const gravity = this.mode === 'fast' ? 180 : 650;
+    const gravity = GRAVITY[this.mode];
     let changed = false;
     this.players.forEach(player => {
       if (!player.alive || !player.piece) return;
-      if (!canPlace(player.board, { ...player.piece, y: player.piece.y + 1 })) {
-        this.lock(player);
-        changed = true;
-        return;
-      }
       if (at - player.lastFallAt < gravity) return;
       player.lastFallAt = at;
-      player.piece = movePiece(player.board, player.piece, 0, 1);
+      const moved = movePiece(player.board, player.piece, 0, 1);
+      if (moved === player.piece) this.lock(player);
+      else player.piece = moved;
       changed = true;
     });
     if (this.checkGameOver()) changed = true;
@@ -156,19 +157,23 @@ class Game {
     if (player.alive) this.spawn(player);
   }
 
+  // Sends `amount` indestructible penalty lines to every living opponent.
+  // A falling piece overlapped by the rising pile is pushed up with it.
   sendGarbage(fromId, amount) {
     if (amount <= 0) return;
     this.players.forEach(player => {
       if (player.id === fromId || !player.alive) return;
-      const holes = Array.from({ length: amount }, () => Math.floor(this.random() * 10));
-      const result = addGarbageLines(player.board, holes);
+      const result = addGarbageLines(player.board, amount);
       player.board = result.board;
       if (result.overflow) {
         player.alive = false;
         player.piece = null;
-      } else if (player.piece && !canPlace(player.board, player.piece)) {
-        player.alive = false;
-        player.piece = null;
+        return;
+      }
+      // The pile moved up by `amount` rows, so moving the piece by the same
+      // amount always puts it back in a free position.
+      if (player.piece && !canPlace(player.board, player.piece)) {
+        player.piece = { ...player.piece, y: player.piece.y - amount };
       }
     });
   }

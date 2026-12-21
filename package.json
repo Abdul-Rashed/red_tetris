@@ -8,16 +8,20 @@
     "build": "esbuild src/client/main.jsx --bundle --minify --outfile=public/bundle.js --loader:.css=css",
     "start": "npm run build && node src/server/index.js",
     "dev": "npm run build && node --watch src/server/index.js",
-    "test": "vitest run --coverage",
-    "test:coverage": "vitest run --coverage"
+    "test": "node scripts/vitest.js run --coverage",
+    "test:coverage": "node scripts/vitest.js run --coverage",
+    "coverage": "node scripts/vitest.js run --coverage"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   },
   "dependencies": {
+    "@reduxjs/toolkit": "^2.16.0",
     "express": "^5.1.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "react-redux": "^9.3.2",
+    "react-router-dom": "^7.18.8",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1"
   },
